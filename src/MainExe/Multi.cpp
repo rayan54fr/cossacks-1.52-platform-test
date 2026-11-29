@@ -1205,6 +1205,131 @@ void DoGetpeace()
 {
 	ExBuf[EBPos] = 208; // ���������� ��� �������
 }
+//----------------------------------------------------------------------------
+// LIVE ALLIANCES (lockstep commands 209 / 210 / 211)
+//
+// Alliances are stored in NATIONS[i].NMask (and copied to OB->NMask of every
+// unit of that nation). The engine tests "allied" with (NMask & NMask), so an
+// alliance is a GROUP: allying with a nation also allies you with its allies.
+//
+// Every change goes through ExBuf so that all clients apply it at the same tick
+// (same as CmdGiveMoney, CmdGodmode...). Never edit NMask outside of DoAlly*().
+//----------------------------------------------------------------------------
+void AllyNotify(int Kind, byte A, byte B);	// defined in Interface.cpp (display only)
+
+// AllyPending[src] has bit dst set when nation src has offered an alliance to dst.
+static byte AllyPending[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+
+void CmdAllyPropose(byte Src, byte Dst)
+{
+	ExBuf[EBPos] = 209;
+	ExBuf[EBPos + 1] = Src;
+	ExBuf[EBPos + 2] = Dst;
+	EBPos += 3;
+}
+
+void CmdAllyAccept(byte Me, byte Proposer)
+{
+	ExBuf[EBPos] = 210;
+	ExBuf[EBPos + 1] = Me;
+	ExBuf[EBPos + 2] = Proposer;
+	EBPos += 3;
+}
+
+void CmdAllyBreak(byte NI)
+{
+	ExBuf[EBPos] = 211;
+	ExBuf[EBPos + 1] = NI;
+	EBPos += 2;
+}
+
+static void ApplyAllyMask(byte NI, byte Mask)
+{
+	NATIONS[NI].NMask = Mask;
+	for (int i = 0; i < MAXOBJECT; i++)
+	{
+		OneObject* OB = Group[i];
+		if (OB && OB->NNUM == NI)
+		{
+			OB->NMask = Mask;
+		}
+	}
+}
+
+void DoAllyAccept(byte Me, byte Proposer)
+{
+	if (Me > 7 || Proposer > 7 || Me == Proposer)
+	{
+		return;
+	}
+	if (!(AllyPending[Proposer] & (1 << Me)))
+	{
+		return;	// nobody offered anything
+	}
+
+	byte Merged = NATIONS[Me].NMask | NATIONS[Proposer].NMask;
+	for (int j = 0; j < 8; j++)
+	{
+		if (Merged & (1 << j))
+		{
+			ApplyAllyMask(j, Merged);
+			AllyPending[j] &= ~Merged;	// offers inside the new group are settled
+		}
+	}
+	AllyNotify(1, Me, Proposer);
+}
+
+void DoAllyPropose(byte Src, byte Dst)
+{
+	if (Src > 7 || Dst > 7 || Src == Dst)
+	{
+		return;
+	}
+	if (NATIONS[Src].NMask & NATIONS[Dst].NMask)
+	{
+		return;	// already allied
+	}
+
+	AllyPending[Src] |= 1 << Dst;
+
+	if (AllyPending[Dst] & (1 << Src))
+	{
+		// both sides offered: it is an agreement
+		DoAllyAccept(Src, Dst);
+	}
+	else
+	{
+		AllyNotify(0, Src, Dst);
+	}
+}
+
+void DoAllyBreak(byte NI)
+{
+	if (NI > 7)
+	{
+		return;
+	}
+
+	byte Old = NATIONS[NI].NMask;
+	byte Own = 1 << NI;
+	if (Old == Own)
+	{
+		return;	// not in any alliance
+	}
+
+	byte Rest = Old & ~Own;
+	for (int j = 0; j < 8; j++)
+	{
+		if (j != NI && (Rest & (1 << j)))
+		{
+			ApplyAllyMask(j, Rest);
+		}
+	}
+	ApplyAllyMask(NI, Own);
+	AllyPending[NI] = 0;
+	AllyNotify(2, NI, 0);
+}
+
 extern int MaxPeaceTime;
 extern int PeaceTimeStage;
 
@@ -5359,6 +5484,22 @@ void ExecuteBuffer()
 			break;
 		case 208:
 			Getpeace();
+			pos++;
+			break;
+
+			//Live alliances
+		case 209:
+			DoAllyPropose( ExBuf[pos], ExBuf[pos + 1] );
+			pos += 2;
+			break;
+
+		case 210:
+			DoAllyAccept( ExBuf[pos], ExBuf[pos + 1] );
+			pos += 2;
+			break;
+
+		case 211:
+			DoAllyBreak( ExBuf[pos] );
 			pos++;
 			break;
 		}

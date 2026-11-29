@@ -14572,6 +14572,173 @@ void HandleSMSChat(char* Mess);
 void HandlwSMSMouse();
 void CmdOfferVoting();
 
+//----------------------------------------------------------------------------
+// Live alliances. Chat commands (multiplayer only):
+//   /allier <joueur>    (or /ally)     offer an alliance
+//   /accepter <joueur>  (or /accept)   accept an offer received from <joueur>
+//   /rompre             (or /break)    leave your current alliance
+// <joueur> is matched by case-insensitive name prefix.
+// The actual change is a lockstep command (see Multi.cpp, DoAlly*), so all
+// players switch at the same tick.
+//----------------------------------------------------------------------------
+void CmdAllyPropose(byte Src, byte Dst);
+void CmdAllyAccept(byte Me, byte Proposer);
+void CmdAllyBreak(byte NI);
+
+static const char* AllyPlayerName(byte NI)
+{
+	for (int i = 0; i < NPlayers; i++)
+	{
+		if (NatRefTBL[PINFO[i].ColorID] == NI && PINFO[i].name[0])
+		{
+			return PINFO[i].name;
+		}
+	}
+	return "?";
+}
+
+// Called from Multi.cpp when an alliance changes (display only, no game state).
+//   Kind 0: A offered an alliance to B     Kind 1: A accepted B's offer
+//   Kind 2: A left its alliance
+void AllyNotify(int Kind, byte A, byte B)
+{
+	byte me = NatRefTBL[MyNation];
+	char buf[256];
+
+	switch (Kind)
+	{
+	case 0:
+		if (B == me)
+		{
+			sprintf(buf, "%s vous propose une alliance. Tapez /accepter %s", AllyPlayerName(A), AllyPlayerName(A));
+		}
+		else if (A == me)
+		{
+			sprintf(buf, "Alliance proposee a %s", AllyPlayerName(B));
+		}
+		else
+		{
+			return;
+		}
+		break;
+
+	case 1:
+		sprintf(buf, "%s et %s sont maintenant allies", AllyPlayerName(A), AllyPlayerName(B));
+		break;
+
+	case 2:
+		sprintf(buf, "%s a rompu son alliance", AllyPlayerName(A));
+		break;
+
+	default:
+		return;
+	}
+
+	CreateTimedHintEx(buf, kSystemMessageDisplayTime, 32);
+}
+
+// Returns the nation index of the player matching Name, -1 if none, -2 if ambiguous.
+static int AllyFindNation(const char* Name)
+{
+	size_t len = strlen(Name);
+	if (!len)
+	{
+		return -1;
+	}
+
+	byte me = NatRefTBL[MyNation];
+	int found = -1;
+	for (int i = 0; i < NPlayers; i++)
+	{
+		if (!PINFO[i].name[0])
+		{
+			continue;
+		}
+
+		bool match = true;
+		for (size_t k = 0; k < len; k++)
+		{
+			if (!PINFO[i].name[k] || tolower((unsigned char)PINFO[i].name[k]) != tolower((unsigned char)Name[k]))
+			{
+				match = false;
+				break;
+			}
+		}
+		if (!match)
+		{
+			continue;
+		}
+
+		int ni = NatRefTBL[PINFO[i].ColorID];
+		if (ni == me)
+		{
+			continue;
+		}
+		if (found != -1 && found != ni)
+		{
+			return -2;
+		}
+		found = ni;
+	}
+	return found;
+}
+
+// Returns true if Str was an alliance command (it is then NOT sent as chat).
+static bool HandleAllyChatCommand(char* Str)
+{
+	if (Str[0] != '/' || NPlayers < 2)
+	{
+		return false;
+	}
+
+	char cmd[64];
+	char arg[64];
+	cmd[0] = 0;
+	arg[0] = 0;
+	if (sscanf(Str + 1, "%63s %63s", cmd, arg) < 1)
+	{
+		return false;
+	}
+	for (char* p = cmd; *p; p++)
+	{
+		*p = (char)tolower((unsigned char)*p);
+	}
+
+	byte me = NatRefTBL[MyNation];
+
+	if (!strcmp(cmd, "rompre") || !strcmp(cmd, "break"))
+	{
+		CmdAllyBreak(me);
+		return true;
+	}
+
+	bool propose = !strcmp(cmd, "allier") || !strcmp(cmd, "ally");
+	bool accept = !strcmp(cmd, "accepter") || !strcmp(cmd, "accept");
+	if (!propose && !accept)
+	{
+		return false;
+	}
+
+	int ni = AllyFindNation(arg);
+	if (ni < 0)
+	{
+		char buf[128];
+		strcpy(buf, ni == -2 ? "Nom ambigu : precisez le debut du nom" : "Usage : /allier <joueur>, /accepter <joueur>, /rompre");
+		CreateTimedHintEx(buf, kSystemMessageDisplayTime, 32);
+		return true;
+	}
+
+	if (propose)
+	{
+		CmdAllyPropose(me, (byte)ni);
+	}
+	else
+	{
+		CmdAllyAccept(me, (byte)ni);
+	}
+	return true;
+}
+
 void ProcessChatKeys()
 {
 KRT:
@@ -14592,6 +14759,14 @@ KRT:
 
 	if (13 == LastKey)
 	{//Enter key
+		if (HandleAllyChatCommand(ChatString))
+		{//Alliance command: executed through lockstep, not sent as chat
+			EnterChatMode = 0;
+			ChatString[0] = 0;
+			ChatCursPos = 0;
+			return;
+		}
+
 		HandleSMSChat(ChatString);
 
 		EnterChatMode = 0;
