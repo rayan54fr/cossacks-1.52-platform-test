@@ -1,0 +1,66 @@
+name: Build engine (WebAssembly)
+
+# Compile le moteur (dmcr.wasm + dmcr.js + dmcr.data + dmcr.html) avec Emscripten.
+# Le moteur est du WebAssembly : le meme resultat sert pour Windows, Linux et le navigateur.
+# Lancement manuel : onglet Actions -> "Build engine (WebAssembly)" -> Run workflow.
+
+on:
+  workflow_dispatch:
+    inputs:
+      emsdk_version:
+        description: "Version d'Emscripten"
+        default: "4.0.10"
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "build/**"
+      - "x86/**"
+      - "web/**"
+      - "ai/**"
+      - ".github/workflows/build-engine.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ inputs.emsdk_version || '4.0.10' }}
+
+      - name: Build engine
+        shell: bash
+        run: |
+          set -o pipefail
+          em++ --version
+          bash build/build_dmcr.sh 2>&1 | tee build.log
+          # build_dmcr.sh does not stop on errors, so check its output ourselves
+          if grep -E "CC FAIL|CXX FAIL|HAD-FAILURES|undefined symbol|link exit: [1-9]" build.log; then
+            echo "::error::Compilation errors, see the build-logs artifact"
+            exit 1
+          fi
+          test -s web/dmcr.wasm
+          ls -l web/dmcr.*
+
+      - name: Upload engine files
+        uses: actions/upload-artifact@v4
+        with:
+          name: cossacks-engine
+          path: |
+            web/dmcr.html
+            web/dmcr.js
+            web/dmcr.wasm
+            web/dmcr.data
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            build.log
+            build/logs/
+          if-no-files-found: ignore
