@@ -27,7 +27,10 @@ for f in $ICHAT_CXX_SRCS; do name=$(echo "IC_$f"|sed 's#/#_#g;s#\.cpp$##'); em++
 # GSC_ChatWindow.cpp's own internal helpers collide with Interface.cpp's separate copies of the
 # same names (see cos_gscroom_rename.h) - only this one file needs the rename shim.
 em++ $CXXFLAGS -include "$IC/cos_gscroom_rename.h" -I"$IC" -I"$IC/Chat" -c "$IC/GSC_ChatWindow.cpp" -o "$OBJ/IC_GSC_ChatWindow.o" 2>"$LOG/IC_GSC_ChatWindow.log" || echo "  CC FAIL GSC_ChatWindow.cpp"
-for f in $INTEXPLORER_CXX_SRCS; do name=$(echo "IE_$f"|sed 's#/#_#g;s#\.cpp$##'); em++ $CXXFLAGS -include "$IE/cos_intexplorer_rename.h" -I"$IE" -I"$MAIN" -c "$IE/$f" -o "$OBJ/$name.o" 2>"$LOG/$name.log" || echo "  CC FAIL IntExplorer/$f"; done
+# IntExplorer needs its own headers to win over MainExe's same-named ones (Bmptool.h). Windows does that
+# through case-insensitive lookup; on Linux tools/ci_include_shim.py builds build/inc_ci_ie for it.
+IE_FIX=""; [ -d "$COS_ROOT/build/inc_ci_ie" ] && IE_FIX="-I$COS_ROOT/build/inc_ci_ie"
+for f in $INTEXPLORER_CXX_SRCS; do name=$(echo "IE_$f"|sed 's#/#_#g;s#\.cpp$##'); em++ $CXXFLAGS -include "$IE/cos_intexplorer_rename.h" -I"$IE" $IE_FIX -I"$MAIN" -c "$IE/$f" -o "$OBJ/$name.o" 2>"$LOG/$name.log" || echo "  CC FAIL IntExplorer/$f"; done
 echo "engine: $nf main TUs"
 
 # 2) link engine + x86 subsystem

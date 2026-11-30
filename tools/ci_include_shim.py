@@ -114,4 +114,53 @@ for name, target in (("Math.h", "math.h"), ("String.h", "string.h"), ("Stdio.h",
                 fh.write("#include <%s>\n" % target)
             made += 1
 
+# ---------------------------------------------------------------------------------------------
+# Second pass: IntExplorer has its OWN Bmptool.h (with PAL3/PAL4) next to MainExe/Bmptool.h.
+# On Windows, #include "bmptool.h" from an IntExplorer file finds IntExplorer/Bmptool.h first
+# (the includer's directory and -I IntExplorer win, case does not matter). On Linux the symlink
+# above would point at MainExe/Bmptool.h, which is the wrong one. So IntExplorer gets its own
+# fallback directory, built with IntExplorer searched FIRST. build_dmcr.sh adds it with -I before
+# -I MainExe, only when the directory exists.
+# ---------------------------------------------------------------------------------------------
+OUT_IE = os.path.join(ROOT, "build", "inc_ci_ie")
+IE_SEARCH = ["IntExplorer"] + SEARCH
+ie_index = {}
+for rel in IE_SEARCH:
+    d = os.path.join(SRC, rel)
+    if os.path.isdir(d):
+        for name in sorted(os.listdir(d)):
+            path = os.path.join(d, name)
+            if os.path.isfile(path) and name.lower().endswith(HDR_EXT):
+                ie_index.setdefault(name.lower(), path)
+
+ie_tokens = set()
+ie_dir = os.path.join(SRC, "IntExplorer")
+for f in os.listdir(ie_dir):
+    if f.lower().endswith(SRC_EXT):
+        try:
+            with open(os.path.join(ie_dir, f), encoding="latin-1") as fh:
+                ie_tokens.update(m.group(1).strip() for m in inc_re.finditer(fh.read()))
+        except OSError:
+            pass
+
+if os.path.isdir(OUT_IE):
+    shutil.rmtree(OUT_IE)
+os.makedirs(OUT_IE)
+made_ie = 0
+for tok in sorted(ie_tokens):
+    norm = tok.replace("\\", "/")
+    if "/" in norm:
+        continue  # path-style includes are handled by the first pass
+    real = ie_index.get(norm.lower())
+    if not real:
+        continue
+    # an exact-case match found in IntExplorer itself needs no link
+    if os.path.exists(os.path.join(ie_dir, norm)):
+        continue
+    dest = os.path.join(OUT_IE, norm)
+    if not os.path.lexists(dest):
+        os.symlink(real, dest)
+        made_ie += 1
+print("ci_include_shim: %d IntExplorer-first links created in %s" % (made_ie, OUT_IE))
+
 print("ci_include_shim: %d include spellings scanned, %d links created in %s" % (len(tokens), made, OUT))
