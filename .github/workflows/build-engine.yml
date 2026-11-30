@@ -16,6 +16,7 @@ on:
       - "src/**"
       - "build/**"
       - "x86/**"
+      - "tools/**"
       - "web/**"
       - "ai/**"
       - ".github/workflows/build-engine.yml"
@@ -30,6 +31,9 @@ jobs:
       - uses: mymindstorm/setup-emsdk@v14
         with:
           version: ${{ inputs.emsdk_version || '4.0.10' }}
+
+      - name: Fix header filename case (Windows sources on Linux)
+        run: python3 tools/ci_include_shim.py
 
       - name: Build engine
         shell: bash

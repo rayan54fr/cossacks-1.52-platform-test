@@ -10,6 +10,10 @@ INCLUDES="-I$COS_SRC/platform \
 -idirafter $MAIN/HTTP \
 -idirafter $COS_SRC/CommCore"
 
+# Case-insensitive include fallback for case-sensitive file systems (Linux CI). The directory only
+# exists after `python3 tools/ci_include_shim.py`; on Windows it is absent and nothing changes.
+[ -d "$COS_ROOT/build/inc_ci" ] && INCLUDES="$INCLUDES -idirafter $COS_ROOT/build/inc_ci"
+
 # SDL2 is COMPILE-TIME ONLY (headers/types for cold code). NOT linked: the link line has no
 # -sUSE_SDL; SDLStubs.cpp provides inert symbols; hot paths = WebRender/WebInput/WebSound.
 EMPORTS="-sUSE_SDL=2"
