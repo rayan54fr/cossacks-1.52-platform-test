@@ -10,6 +10,10 @@ on:
       emsdk_version:
         description: "Version d'Emscripten"
         default: "4.0.10"
+      package:
+        description: "Fabriquer aussi le jeu complet Windows + Linux (version officielle + ce moteur)"
+        type: boolean
+        default: true
   push:
     branches: [main]
     paths:
@@ -77,3 +81,104 @@ jobs:
             build.log
             build/logs/
           if-no-files-found: ignore
+
+  # Le depot ne contient pas les donnees du jeu (images, sons, cartes). Ce job telecharge donc la
+  # version officielle prete a jouer, remplace son moteur (dmcr.*) par celui qui vient d'etre compile,
+  # et publie le jeu complet. Il ne tourne que sur un lancement manuel avec "package" coche.
+  package:
+    needs: build
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.package }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            url: https://archive.org/download/cossacks-back-to-war-v-1.52/Cossacks152-Windows.zip
+            file: release.zip
+          - name: linux
+            url: https://archive.org/download/cossacks-back-to-war-v-1.52/Cossacks152-Linux.tar.gz
+            file: release.tar.gz
+    steps:
+      - name: Get the engine built above
+        uses: actions/download-artifact@v4
+        with:
+          name: cossacks-engine
+          path: engine
+
+      - name: Download the official release
+        shell: bash
+        run: |
+          curl -L --fail --retry 5 --retry-delay 10 -o "${{ matrix.file }}" "${{ matrix.url }}"
+          ls -lh "${{ matrix.file }}"
+
+      - name: Extract it
+        shell: bash
+        run: |
+          mkdir game
+          case "${{ matrix.file }}" in
+            *.zip)    unzip -q "${{ matrix.file }}" -d game ;;
+            *.tar.gz) tar -xzf "${{ matrix.file }}" -C game ;;
+          esac
+          rm -f "${{ matrix.file }}"
+          echo "=== top of the extracted release ==="
+          find game -maxdepth 3 | head -40
+
+      - name: Swap in the new engine
+        shell: bash
+        run: |
+          set -e
+          NEWWASM=$(find engine -name dmcr.wasm | head -1)
+          test -s "$NEWWASM"
+          NEW=$(dirname "$NEWWASM")
+          ls -l "$NEW"
+
+          # A Linux AppImage hides the game inside a read-only image: unpack it, drop the old
+          # AppImage (it still holds the OLD engine) and add a small launcher script.
+          find game -iname '*.AppImage' -print0 | while IFS= read -r -d '' ai; do
+            dir=$(dirname "$ai")
+            chmod +x "$ai"
+            ( cd "$dir" && "./$(basename "$ai")" --appimage-extract >/dev/null \
+                && mv squashfs-root Cossacks152-app && rm -f "./$(basename "$ai")" )
+            printf '#!/bin/sh\ncd "$(dirname "$0")"\nexec ./Cossacks152-app/AppRun "$@"\n' > "$dir/lancer.sh"
+            chmod +x "$dir/lancer.sh"
+            echo "AppImage unpacked in $dir (launch with lancer.sh)"
+          done
+
+          COUNT=0
+          while IFS= read -r -d '' old; do
+            d=$(dirname "$old")
+            cp -f "$NEW"/dmcr.html "$NEW"/dmcr.js "$NEW"/dmcr.wasm "$NEW"/dmcr.data "$d"/
+            # same clean-up as Prod/make_game.sh, plus the Linux build path Emscripten bakes in
+            sed -i "s#[A-Za-z]:/[^'\"]*/dmcr.data#dmcr.data#g" "$d/dmcr.js"
+            sed -i -E "s#(PACKAGE_NAME = ['\"])[^'\"]*/dmcr\.data#\1dmcr.data#" "$d/dmcr.js"
+            perl -i -pe 's{(//\s*(?:end\s+)?include:).*$}{$1 (build tmp)} if /\/\/\s*(?:end\s+)?include:/i' "$d/dmcr.js"
+            echo "engine replaced in: $d"
+            COUNT=$((COUNT+1))
+          done < <(find game -name dmcr.wasm -print0)
+
+          if [ "$COUNT" -eq 0 ]; then
+            echo "::error::No dmcr.wasm found in the official release, layout is different from expected"
+            find game -maxdepth 4 | head -80
+            exit 1
+          fi
+          sha256sum "$NEWWASM"
+
+      - name: Repack
+        shell: bash
+        run: |
+          mkdir out
+          if [ "${{ matrix.name }}" = "windows" ]; then
+            (cd game && zip -q -r -1 ../out/Cossacks152-Windows-alliances.zip .)
+          else
+            tar -czf out/Cossacks152-Linux-alliances.tar.gz -C game .
+          fi
+          ls -lh out
+
+      - name: Upload the complete game
+        uses: actions/upload-artifact@v4
+        with:
+          name: cossacks-game-${{ matrix.name }}
+          path: out/*
+          compression-level: 0
