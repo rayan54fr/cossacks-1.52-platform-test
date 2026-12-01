@@ -29,6 +29,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 240
+    permissions:
+      contents: write   # needed to publish the Release below
     steps:
       - uses: actions/checkout@v4
 
@@ -81,6 +83,28 @@ jobs:
             build.log
             build/logs/
           if-no-files-found: ignore
+
+      # Artifacts need a GitHub login to download. A Release is public: anyone can download it.
+      # Only the engine (about 30 MB) is published, never the game data.
+      - name: Publish the engine as a public Release
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir release
+          cp web/dmcr.html web/dmcr.js web/dmcr.wasm web/dmcr.data release/
+          # same clean-up as Prod/make_game.sh and the package job
+          sed -i "s#[A-Za-z]:/[^'\"]*/dmcr.data#dmcr.data#g" release/dmcr.js
+          sed -i -E "s#(PACKAGE_NAME = ['\"])[^'\"]*/dmcr\.data#\1dmcr.data#" release/dmcr.js
+          (cd release && zip -q -9 ../moteur-alliances.zip dmcr.html dmcr.js dmcr.wasm dmcr.data)
+          gh release delete moteur-latest --yes --cleanup-tag >/dev/null 2>&1 || true
+          gh release create moteur-latest moteur-alliances.zip \
+            --target "${{ github.sha }}" \
+            --title "Moteur avec alliances en direct" \
+            --notes "Les 4 fichiers du moteur (dmcr.html, dmcr.js, dmcr.wasm, dmcr.data), sans les donnees du jeu. A copier dans le dossier resources/web du jeu officiel Cossacks 1.52, en remplacant les fichiers du meme nom. Voir NOTES.md."
+          gh release view moteur-latest --json url --jq .url
 
   # Le depot ne contient pas les donnees du jeu (images, sons, cartes). Ce job telecharge donc la
   # version officielle prete a jouer, remplace son moteur (dmcr.*) par celui qui vient d'etre compile,
